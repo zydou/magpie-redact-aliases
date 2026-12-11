@@ -19,7 +19,7 @@ Magpie loads `src/index.mjs` (package.json `main`) in its Bun host when the page
                  redact.CheckAliases so a save here is a save the gateway
                  accepts
 
-The page (`page/`, plain JS, no build) is sandboxed shut: it reaches the service via `magpie.service` (magpie web proxy) or `127.0.0.1:<port option>` (desktop window), POSTing with a text/plain body so the desktop call is a simple request with no CORS preflight.
+The magpie page (`page/index.html`) is sandboxed with connect-src 'none' and can fetch nothing, so it only navigates its own frame to the service — `magpie.service` (magpie web proxy) or `http://127.0.0.1:<port option>/` (desktop window) — and the service serves the editor (`page/app.html` + `app.js` + `style.css`) at its root under its own CSP. The editor calls the relative `api/state`, POSTing text/plain so the desktop call is a simple request with no CORS preflight. The service's policy names `frame-ancestors * wails:` (a bare * does not take the desktop window's wails:// scheme) and explicit loopback sources beside 'self' for the opaque-origin desktop frame; magpie's proxy expands 'self' with the proxied root in the web.
 
 ## Invariants
 
@@ -29,6 +29,7 @@ The page (`page/`, plain JS, no build) is sandboxed shut: it reaches the service
 - Loopback only: the service binds 127.0.0.1 and refuses a non-loopback Host or an Origin that is present and not `null` — the same checks magpie's service proxy makes. It must never answer a fetch from a browser page on another site.
 - The file the host works beside is `settings.json` in the host's working directory (magpie starts the host in its config folder); `MAGPIE_SETTINGS_FILE` overrides the path.
 - Listen retries while the port is held (a restarting host's predecessor) instead of failing the load; the page retries its fetch meanwhile.
+- Request paths are normalized (duplicate slashes collapsed) before routing — a caller joining a trailing-slash base (`magpie.service` ends in one) with a leading-slash path must still land on /api/state.
 
 ## Testing
 

@@ -150,7 +150,7 @@ function call(base, pathname, { method = "GET", headers = {}, body } = {}) {
         const text = Buffer.concat(chunks).toString("utf8")
         let json = null
         try { json = JSON.parse(text) } catch { /* plain text */ }
-        resolve({ status: res.statusCode, text, json })
+        resolve({ status: res.statusCode, headers: res.headers, text, json })
       })
     })
     req.on("error", reject)
@@ -218,12 +218,32 @@ describe("the service", () => {
     } finally { await s.stop() }
   })
 
-  test("the root answers ok for magpie's framed check", async () => {
+  test("the root serves the editor page under its own policy", async () => {
     const s = await serve({})
     try {
       const res = await call(s.base, "/")
       expect(res.status).toBe(200)
-      expect(res.text).toBe("ok")
+      expect(res.text).toContain("脱敏替身词")
+      expect(res.text).toContain('src="app.js"')
+      expect(res.headers["content-security-policy"]).toContain("frame-ancestors * wails:")
+      expect(res.headers["content-security-policy"]).toContain("connect-src 'self'")
+      const js = await call(s.base, "/app.js")
+      expect(js.status).toBe(200)
+      expect(js.text).toContain("api/state")
+      const css = await call(s.base, "/style.css")
+      expect(css.status).toBe(200)
+      const health = await call(s.base, "/health")
+      expect(health.status).toBe(200)
+      expect(health.text).toBe("ok")
+    } finally { await s.stop() }
+  })
+
+  test("a doubled slash still lands on the state", async () => {
+    const s = await serve({ redactWords: ["AlphaWordOne"] })
+    try {
+      const res = await call(s.base, "//api/state")
+      expect(res.status).toBe(200)
+      expect(res.json.words).toEqual(["AlphaWordOne"])
     } finally { await s.stop() }
   })
 })

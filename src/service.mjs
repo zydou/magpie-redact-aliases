@@ -1,11 +1,14 @@
 // The page's local service: the part of the plugin that runs in magpie's
 // Bun host, outside the page's sandbox, and the only part that can touch
-// settings.json. The page (sandboxed to allow-scripts, connect-src none)
-// reaches it two ways and both end here: magpie's own proxy under the
-// page's token (magpie web, where 127.0.0.1 is the server's loopback), or
-// a direct fetch to 127.0.0.1:<port> from the desktop window — which is
-// why this service checks the Host and Origin the way magpie's proxy
-// does, and why it answers CORS for an opaque (null) origin only.
+// settings.json. A plugin page is sandboxed with connect-src 'none', so
+// it cannot fetch anything — the established shape (page-chat, window
+// warmup) is that the page navigates its own frame to this service
+// (magpie.service in magpie web, where the proxy's token is the way in;
+// 127.0.0.1:<port> in the desktop window) and this service serves the
+// real page at its root, under its own policy. The service then answers
+// the page's relative api/state calls. magpie's proxy expands the 'self'
+// in the policy below with the proxied root's sources, which is what
+// lets a sandboxed frame's fetches match in WebKit.
 //
 // It reads and writes exactly two keys of settings.json — redactWords and
 // redactAliases — and nothing else, so the file the gateway's own save
@@ -15,6 +18,8 @@
 
 import fs from "node:fs"
 import http from "node:http"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
 import { checkAliases } from "./aliases.mjs"
 
 const MAX_BODY = 64 * 1024
@@ -112,10 +117,57 @@ function sendJSON(res, status, value) {
   res.end(data)
 }
 
+const PAGE_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "page")
+
+// policy is the Content-Security-Policy of the page this service serves.
+// frame-ancestors names every window magpie has (a bare * does not take
+// wails://, the desktop window's scheme — window-warmup's blank frame).
+// The loopback sources are named beside 'self' for a frame served
+// straight from this port in the desktop window: its origin is opaque
+// (sandboxed), where 'self' alone matches nothing in WebKit; through
+// magpie's proxy, 'self' is expanded with the proxied root instead.
+function policy(port) {
+  const loop = port > 0 ? ` http://127.0.0.1:${port} http://localhost:${port}` : ""
+  return [
+    "frame-ancestors * wails:",
+    `default-src 'self'${loop}`,
+    `script-src 'self'${loop}`,
+    `style-src 'self' 'unsafe-inline'${loop}`,
+    `connect-src 'self'${loop}`,
+  ].join("; ")
+}
+
+// pathOf is the request path with duplicate slashes collapsed: a caller
+// that joins a trailing-slash base with a leading-slash path (the
+// natural mistake with magpie.service) must still land on /api/state,
+// not //api/state — which a URL parse reads as a different host.
+function pathOf(req) {
+  const raw = (req.url || "/").split("?")[0].replace(/\/{2,}/g, "/")
+  return raw.startsWith("/") ? raw : "/" + raw
+}
+
+function servePageFile(res, name, type, port) {
+  let data
+  try {
+    data = fs.readFileSync(path.join(PAGE_DIR, name))
+  } catch {
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" })
+    return res.end("not found")
+  }
+  res.writeHead(200, {
+    "Content-Type": type,
+    "Content-Length": data.length,
+    "Content-Security-Policy": policy(port),
+    "Referrer-Policy": "no-referrer",
+  })
+  res.end(data)
+}
+
 // createService is the HTTP service over one settings file, not yet
-// listening — tests bind it to an ephemeral port.
-export function createService(file) {
-  return http.createServer((req, res) => {
+// listening — tests bind it to an ephemeral port. portForPolicy is the
+// port it will listen on (0 = the bound port, once listening).
+export function createService(file, portForPolicy = 0) {
+  const server = http.createServer((req, res) => {
     // The sandbox's way in is the page token behind magpie's proxy, or
     // loopback from the desktop window. A browser on another site reaches
     // 127.0.0.1 too, so the Host must name this loopback service and the
@@ -130,7 +182,9 @@ export function createService(file) {
       res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" })
       return res.end("forbidden origin")
     }
-    const url = new URL(req.url || "/", "http://127.0.0.1")
+    const pathname = pathOf(req)
+    const bound = server.address()
+    const port = bound && typeof bound === "object" && bound.port > 0 ? bound.port : portForPolicy
     if (req.method === "OPTIONS") {
       res.writeHead(204, {
         "Access-Control-Allow-Origin": "*",
@@ -140,18 +194,29 @@ export function createService(file) {
       })
       return res.end()
     }
-    if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
+    if (req.method === "GET" && pathname === "/health") {
       res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Access-Control-Allow-Origin": "*" })
       return res.end("ok")
     }
-    if (req.method === "GET" && url.pathname === "/api/state") {
+    // The page the plugin's page navigated this frame to: the editor
+    // itself, with its script and styles beside it under this root.
+    if (req.method === "GET" && pathname === "/") {
+      return servePageFile(res, "app.html", "text/html; charset=utf-8", port)
+    }
+    if (req.method === "GET" && pathname === "/app.js") {
+      return servePageFile(res, "app.js", "text/javascript; charset=utf-8", port)
+    }
+    if (req.method === "GET" && pathname === "/style.css") {
+      return servePageFile(res, "style.css", "text/css; charset=utf-8", port)
+    }
+    if (req.method === "GET" && pathname === "/api/state") {
       try {
         return sendJSON(res, 200, stateView(readSettings(file)))
       } catch (e) {
         return sendJSON(res, 500, { error: `读不到 settings.json：${e?.message ?? e}` })
       }
     }
-    if (req.method === "POST" && url.pathname === "/api/state") {
+    if (req.method === "POST" && pathname === "/api/state") {
       const chunks = []
       let size = 0
       req.on("data", (c) => {
@@ -180,6 +245,7 @@ export function createService(file) {
     res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" })
     res.end("not found")
   })
+  return server
 }
 
 // startService listens on 127.0.0.1:port, retrying while another program
@@ -187,7 +253,7 @@ export function createService(file) {
 // failing the plugin's load — the page retries its fetch meanwhile, and
 // magpie's proxy answers its own 502 page until the service is up.
 export function startService(file, port) {
-  const server = createService(file)
+  const server = createService(file, port)
   const attempt = () => {
     server.once("error", (e) => {
       if (e && e.code === "EADDRINUSE") setTimeout(attempt, 200)

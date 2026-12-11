@@ -1,10 +1,10 @@
 // The stand-ins page: settings.json's redactWords and redactAliases,
-// edited in rows.
-//
-// The page frame itself can touch nothing — it is sandboxed shut — so it
-// talks to this plugin's local service (magpie.service in magpie web,
-// where the proxy's token is the way in; 127.0.0.1:<port> in the desktop
-// window), and the service reads and writes the two keys. The service
+// edited in rows. This page is served by the plugin's own local service
+// (the magpie page itself only navigates the frame here — it is
+// sandboxed with connect-src 'none' and can fetch nothing), so its calls
+// are the relative api/state under whichever root served it: the
+// service's own port in the desktop window, magpie's proxy in magpie
+// web. The service
 // validates with the gateway's own rules and refuses the save whole
 // rather than writing a table the next Privacy-page save would choke on;
 // its reason is shown here verbatim.
@@ -20,14 +20,12 @@
   "use strict"
 
   var root = document.getElementById("root")
-  var DEFAULT_PORT = 3487
 
   var serverState = null // {words, wordsAnyCase, wordsWhole, aliases}
   var rows = []
   var status = ""
   var error = ""
   var busy = false
-  var base = ""
 
   function el(tag, cls, text) {
     var n = document.createElement(tag)
@@ -203,7 +201,7 @@
   }
 
   function api(path, init) {
-    return fetch(base + path, init).then(function (res) {
+    return fetch(path, init).then(function (res) {
       return res.text().then(function (text) {
         var body = null
         try { body = JSON.parse(text) } catch (e) { /* plain error text */ }
@@ -216,7 +214,7 @@
   function load(retry) {
     var tries = retry ? 30 : 1
     var go = function (n) {
-      return api("/api/state").then(function (state) {
+      return api("api/state").then(function (state) {
         serverState = state
         rows = buildRows(state)
         error = ""
@@ -261,19 +259,5 @@
   }
 
   render()
-  if (!window.magpie || !window.magpie.ready) {
-    error = "必须在 magpie 窗口中打开这一页（直接用浏览器打开文件是连不上服务的）。"
-    render()
-    return
-  }
-  window.magpie.ready.then(function () {
-    return window.magpie.options.get().catch(function () { return {} })
-  }).then(function (opts) {
-    var port = Number(opts && opts.port) > 0 ? Number(opts.port) : DEFAULT_PORT
-    base = window.magpie.service || "http://127.0.0.1:" + port
-    return load(true)
-  }).catch(function (e) {
-    error = "初始化失败：" + (e && e.message ? e.message : e)
-    render()
-  })
+  load(true)
 })()
