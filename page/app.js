@@ -238,7 +238,7 @@
     status = "保存中…"
     error = ""
     render()
-    api("/api/state", {
+    api("api/state", {
       method: "POST",
       // text/plain keeps the desktop window's cross-origin call a simple
       // request (no preflight); the service parses the JSON either way.

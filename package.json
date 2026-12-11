@@ -1,6 +1,6 @@
 {
   "name": "magpie-redact-aliases",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Edit magpie's redact word stand-ins (settings.json's redactAliases) from a page in magpie's window, instead of hand-editing the file: one row per masked word, validated with the gateway's own rules before anything is written",
   "type": "module",
   "main": "src/index.mjs",

@@ -241,6 +241,16 @@ describe("the service", () => {
     } finally { await s.stop() }
   })
 
+  test("the editor fetches relative paths only", async () => {
+    // The editor is served under magpie's service proxy root; an absolute
+    // /api/state would leave that root, hit the GUI's own /api instead,
+    // and fail as a bare "Failed to fetch" in the browser.
+    const js = fs.readFileSync(new URL("../page/app.js", import.meta.url), "utf8")
+    expect(js).not.toContain('"/api/')
+    expect(js).not.toContain("fetch(\"/")
+    expect(js).toContain('api("api/state")')
+  })
+
   test("the trampoline page loads its redirect as a file, never inline", async () => {
     // The page's policy allows scripts only from its own folder (hashed
     // when magpie inlines it for a browser); an inline script would be
