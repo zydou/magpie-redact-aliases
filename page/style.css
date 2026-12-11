@@ -1,0 +1,59 @@
+/* The stand-ins page: a word list in rows, small enough to scan. The
+   bridge's base stylesheet covers fonts, colours, buttons and fields in
+   magpie's look; this only lays out the rows and the state badges. */
+
+.rows {
+  display: grid;
+  grid-template-columns: minmax(120px, 1fr) minmax(120px, 1fr) auto auto;
+  gap: 6px 8px;
+  align-items: center;
+}
+
+.rows .head {
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+.rows input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.rows input[disabled] {
+  opacity: 0.75;
+}
+
+.badge {
+  font-size: 12px;
+  white-space: nowrap;
+  opacity: 0.75;
+}
+
+.badge.warn {
+  opacity: 1;
+  color: var(--magpie-danger, #c0392b);
+}
+
+.bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 12px 0;
+  flex-wrap: wrap;
+}
+
+.note {
+  font-size: 12px;
+  opacity: 0.75;
+  margin: 4px 0;
+}
+
+.error {
+  color: var(--magpie-danger, #c0392b);
+  white-space: pre-wrap;
+}
+
+.rowbtn {
+  white-space: nowrap;
+}
