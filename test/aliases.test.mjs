@@ -249,6 +249,10 @@ describe("the service", () => {
     expect(js).not.toContain('"/api/')
     expect(js).not.toContain("fetch(\"/")
     expect(js).toContain('api("api/state")')
+    // Deleting a row takes the word and its stand-in out together; the
+    // old label (word out, stand-in kept dormant) is gone.
+    expect(js).not.toContain("从词表移除")
+    expect(js).toContain("将删除（词与替身）")
   })
 
   test("the trampoline page loads its redirect as a file, never inline", async () => {

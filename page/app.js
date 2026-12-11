@@ -11,11 +11,12 @@
 //
 // Rows are the union of the word list and the stand-in table: a word with
 // no stand-in shows with an empty替身 box (it goes as its placeholder),
-// and a stand-in whose word left the list shows as dormant — kept, inert,
-// until the word comes back, the same as the gateway treats it. Removing
-// a word here leaves its stand-in dormant rather than deleting it, again
-// mirroring the Privacy page. A row can also add a word to the list: the
-// word is what's masked, the stand-in is only what it goes as.
+// and a stand-in whose word left the list (deleted on the Privacy page)
+// shows as dormant — kept, inert, until the word comes back, the same as
+// the gateway treats it. 删除 on a row takes both out on save: the word
+// leaves redactWords and its stand-in leaves redactAliases, nothing kept.
+// A row can also add a word to the list: the word is what's masked, the
+// stand-in is only what it goes as.
 (function () {
   "use strict"
 
@@ -44,11 +45,11 @@
     var out = []
     var seen = {}
     state.words.forEach(function (w) {
-      out.push({ word: w, standIn: state.aliases[w] || "", inWords: true, isNew: false, removed: false, addBack: false })
+      out.push({ word: w, standIn: state.aliases[w] || "", inWords: true, isNew: false, gone: false, addBack: false })
       seen[w] = true
     })
     Object.keys(state.aliases).forEach(function (w) {
-      if (!seen[w]) out.push({ word: w, standIn: state.aliases[w], inWords: false, isNew: false, removed: false, addBack: false })
+      if (!seen[w]) out.push({ word: w, standIn: state.aliases[w], inWords: false, isNew: false, gone: false, addBack: false })
     })
     return out
   }
@@ -56,12 +57,12 @@
   // finalWords is the word list as the save will write it: removals out,
   // additions (new rows, dormant rows marked add-back) in.
   function finalWords() {
-    var gone = {}
-    rows.forEach(function (r) { if (r.inWords && r.removed) gone[r.word] = true })
-    var list = serverState.words.filter(function (w) { return !gone[w] })
+    var goneWords = {}
+    rows.forEach(function (r) { if (r.gone && r.inWords) goneWords[r.word] = true })
+    var list = serverState.words.filter(function (w) { return !goneWords[w] })
     rows.forEach(function (r) {
       var w = r.word.trim()
-      if (w && !r.inWords && (r.isNew || r.addBack) && list.indexOf(w) < 0) list.push(w)
+      if (w && !r.gone && !r.inWords && (r.isNew || r.addBack) && list.indexOf(w) < 0) list.push(w)
     })
     return list
   }
@@ -74,7 +75,7 @@
       inList = final.some(function (x) { return x.toLowerCase() === f })
     }
     var as = row.standIn.trim()
-    if (row.inWords && row.removed) return ["将移出词表（替身保留为休眠）", true]
+    if (row.gone) return [row.inWords ? "将删除（词与替身）" : "将删除替身", true]
     if (as && !inList) return ["休眠（词不在词表，不生效）", false]
     if (as && aliasWordBad(w)) return ["词含引号/反斜杠，运行时退回占位符", true]
     if (as) return inList ? ["生效"] : ["将随保存加入词表"]
@@ -106,7 +107,7 @@
         var wordInp = el("input")
         wordInp.type = "text"
         wordInp.value = row.word
-        wordInp.disabled = !row.isNew
+        wordInp.disabled = !row.isNew || row.gone
         wordInp.autocomplete = "off"
         wordInp.spellcheck = false
         wordInp.placeholder = "要脱敏的词"
@@ -118,6 +119,7 @@
         asInp.autocomplete = "off"
         asInp.spellcheck = false
         asInp.placeholder = "上行替换成"
+        asInp.disabled = row.gone
         asInp.addEventListener("input", function () { row.standIn = asInp.value; refreshBadge() })
 
         var b = badge(row, final)
@@ -137,22 +139,18 @@
           del.addEventListener("click", function () { rows.splice(i, 1); render() })
           ops.appendChild(del)
         } else if (row.inWords) {
-          var tog = el("button", "rowbtn", row.removed ? "恢复到词表" : "从词表移除")
+          var tog = el("button", "rowbtn", row.gone ? "撤销删除" : "删除")
           tog.type = "button"
-          tog.addEventListener("click", function () {
-            row.removed = !row.removed
-            if (row.removed) row.addBack = false
-            render()
-          })
+          tog.addEventListener("click", function () { row.gone = !row.gone; render() })
           ops.appendChild(tog)
         } else {
           var back = el("button", "rowbtn", row.addBack ? "已标记加回" : "加回词表")
           back.type = "button"
-          back.disabled = row.addBack
+          back.disabled = row.addBack || row.gone
           back.addEventListener("click", function () { row.addBack = true; render() })
-          var drop = el("button", "rowbtn", "删除替身")
+          var drop = el("button", "rowbtn", row.gone ? "撤销删除" : "删除")
           drop.type = "button"
-          drop.addEventListener("click", function () { rows.splice(i, 1); render() })
+          drop.addEventListener("click", function () { row.gone = !row.gone; render() })
           ops.appendChild(back, document.createTextNode(" "), drop)
         }
         grid.append(wordInp, asInp, badgeEl, ops)
@@ -162,7 +160,7 @@
       var add = el("button", "", "＋ 加一行")
       add.type = "button"
       add.addEventListener("click", function () {
-        rows.push({ word: "", standIn: "", inWords: false, isNew: true, removed: false, addBack: false })
+        rows.push({ word: "", standIn: "", inWords: false, isNew: true, gone: false, addBack: false })
         render()
       })
 
@@ -192,9 +190,13 @@
     rows.forEach(function (r) {
       var w = r.word.trim()
       if (!w) return
+      if (r.gone) {
+        // Deleted on the page: out of both lists, nothing kept dormant.
+        if (r.inWords) removeWords.push(w)
+        return
+      }
       var a = r.standIn.trim()
       if (a) aliases[w] = a
-      if (r.inWords && r.removed) removeWords.push(w)
       if (!r.inWords && (r.isNew || r.addBack)) addWords.push(w)
     })
     return { aliases: aliases, addWords: addWords, removeWords: removeWords }
