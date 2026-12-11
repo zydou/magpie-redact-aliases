@@ -112,7 +112,6 @@ function sendJSON(res, status, value) {
   res.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": Buffer.byteLength(data),
-    "Access-Control-Allow-Origin": "*",
   })
   res.end(data)
 }
@@ -168,6 +167,10 @@ function servePageFile(res, name, type, port) {
 // port it will listen on (0 = the bound port, once listening).
 export function createService(file, portForPolicy = 0) {
   const server = http.createServer((req, res) => {
+    // Every answer carries the wildcard, refusals included: without it a
+    // sandboxed (opaque-origin) page's fetch rejects as a bare "Failed to
+    // fetch" and the real status — the refusal's reason — never shows.
+    res.setHeader("Access-Control-Allow-Origin", "*")
     // The sandbox's way in is the page token behind magpie's proxy, or
     // loopback from the desktop window. A browser on another site reaches
     // 127.0.0.1 too, so the Host must name this loopback service and the
@@ -187,7 +190,6 @@ export function createService(file, portForPolicy = 0) {
     const port = bound && typeof bound === "object" && bound.port > 0 ? bound.port : portForPolicy
     if (req.method === "OPTIONS") {
       res.writeHead(204, {
-        "Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
         "Access-Control-Allow-Headers": "Content-Type",
         "Access-Control-Max-Age": "86400",
@@ -195,7 +197,7 @@ export function createService(file, portForPolicy = 0) {
       return res.end()
     }
     if (req.method === "GET" && pathname === "/health") {
-      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8", "Access-Control-Allow-Origin": "*" })
+      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" })
       return res.end("ok")
     }
     // The page the plugin's page navigated this frame to: the editor
@@ -211,8 +213,11 @@ export function createService(file, portForPolicy = 0) {
     }
     if (req.method === "GET" && pathname === "/api/state") {
       try {
-        return sendJSON(res, 200, stateView(readSettings(file)))
+        const state = stateView(readSettings(file))
+        console.log(`[redact-aliases] GET /api/state: ${state.words.length} words, ${Object.keys(state.aliases).length} stand-ins`)
+        return sendJSON(res, 200, state)
       } catch (e) {
+        console.log(`[redact-aliases] GET /api/state failed: ${e?.message ?? e}`)
         return sendJSON(res, 500, { error: `读不到 settings.json：${e?.message ?? e}` })
       }
     }
@@ -232,9 +237,12 @@ export function createService(file, portForPolicy = 0) {
           return sendJSON(res, 400, { error: "请求不是 JSON" })
         }
         try {
-          return sendJSON(res, 200, applyState(file, body))
+          const state = applyState(file, body)
+          console.log(`[redact-aliases] POST /api/state saved: ${state.words.length} words, ${Object.keys(state.aliases).length} stand-ins`)
+          return sendJSON(res, 200, state)
         } catch (e) {
           const msg = e?.message ?? String(e)
+          console.log(`[redact-aliases] POST /api/state refused: ${msg}`)
           // A refusal from checkAliases is the user's table to fix (400);
           // anything else is this service's problem (500).
           return sendJSON(res, e?.isRefusal === true ? 400 : 500, { error: msg })

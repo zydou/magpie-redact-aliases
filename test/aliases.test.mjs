@@ -211,6 +211,9 @@ describe("the service", () => {
     try {
       const evil = await call(s.base, "/api/state", { headers: { Origin: "https://evil.example" } })
       expect(evil.status).toBe(403)
+      // even a refusal carries the wildcard, so the page's fetch resolves
+      // and can show the status instead of a bare "Failed to fetch"
+      expect(evil.headers["access-control-allow-origin"]).toBe("*")
       const framed = await call(s.base, "/api/state", { headers: { Origin: "null" } })
       expect(framed.status).toBe(200)
       const badHost = await call(s.base, "/api/state", { headers: { Host: "evil.example" } })
