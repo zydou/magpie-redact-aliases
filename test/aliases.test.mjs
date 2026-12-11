@@ -238,6 +238,15 @@ describe("the service", () => {
     } finally { await s.stop() }
   })
 
+  test("the trampoline page loads its redirect as a file, never inline", async () => {
+    // The page's policy allows scripts only from its own folder (hashed
+    // when magpie inlines it for a browser); an inline script would be
+    // refused and the page would sit at its opening line forever.
+    const html = fs.readFileSync(new URL("../page/index.html", import.meta.url), "utf8")
+    expect(html).toContain('src="redirect.js"')
+    expect(html).not.toMatch(/<script>\s/)
+  })
+
   test("a doubled slash still lands on the state", async () => {
     const s = await serve({ redactWords: ["AlphaWordOne"] })
     try {
