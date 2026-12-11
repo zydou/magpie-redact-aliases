@@ -16,7 +16,10 @@
 // the gateway treats it. 删除 on a row takes both out on save: the word
 // leaves redactWords and its stand-in leaves redactAliases, nothing kept.
 // A row can also add a word to the list: the word is what's masked, the
-// stand-in is only what it goes as.
+// stand-in is only what it goes as. The word itself is editable too:
+// renaming a row deletes the old word (and its stand-in entry) and joins
+// the new one, the stand-in following it; clearing the word box deletes
+// the row's word outright.
 (function () {
   "use strict"
 
@@ -45,11 +48,11 @@
     var out = []
     var seen = {}
     state.words.forEach(function (w) {
-      out.push({ word: w, standIn: state.aliases[w] || "", inWords: true, isNew: false, gone: false, addBack: false })
+      out.push({ word: w, origWord: w, standIn: state.aliases[w] || "", inWords: true, isNew: false, gone: false, addBack: false })
       seen[w] = true
     })
     Object.keys(state.aliases).forEach(function (w) {
-      if (!seen[w]) out.push({ word: w, standIn: state.aliases[w], inWords: false, isNew: false, gone: false, addBack: false })
+      if (!seen[w]) out.push({ word: w, origWord: w, standIn: state.aliases[w], inWords: false, isNew: false, gone: false, addBack: false })
     })
     return out
   }
@@ -58,11 +61,15 @@
   // additions (new rows, dormant rows marked add-back) in.
   function finalWords() {
     var goneWords = {}
-    rows.forEach(function (r) { if (r.gone && r.inWords) goneWords[r.word] = true })
+    rows.forEach(function (r) {
+      if (!r.inWords) return
+      if (r.gone || r.word.trim() !== r.origWord) goneWords[r.origWord] = true
+    })
     var list = serverState.words.filter(function (w) { return !goneWords[w] })
     rows.forEach(function (r) {
       var w = r.word.trim()
-      if (w && !r.gone && !r.inWords && (r.isNew || r.addBack) && list.indexOf(w) < 0) list.push(w)
+      var joins = r.isNew || r.addBack || (r.inWords && w !== r.origWord)
+      if (w && !r.gone && joins && list.indexOf(w) < 0) list.push(w)
     })
     return list
   }
@@ -76,6 +83,9 @@
     }
     var as = row.standIn.trim()
     if (row.gone) return [row.inWords ? "将删除（词与替身）" : "将删除替身", true]
+    if (row.inWords && !row.isNew && w === "") return ["词已清空，将删除该词", true]
+    if (w && rows.some(function (o) { return o !== row && !o.gone && o.word.trim() === w })) return ["与另一行同名，保存后只留一行", true]
+    if (row.inWords && w !== row.origWord) return ["将改名为「" + w + "」" + (as ? "（替身跟随）" : ""), false]
     if (as && !inList) return ["休眠（词不在词表，不生效）", false]
     if (as && aliasWordBad(w)) return ["词含引号/反斜杠，运行时退回占位符", true]
     if (as) return inList ? ["生效"] : ["将随保存加入词表"]
@@ -107,7 +117,7 @@
         var wordInp = el("input")
         wordInp.type = "text"
         wordInp.value = row.word
-        wordInp.disabled = !row.isNew || row.gone
+        wordInp.disabled = row.gone
         wordInp.autocomplete = "off"
         wordInp.spellcheck = false
         wordInp.placeholder = "要脱敏的词"
@@ -160,7 +170,7 @@
       var add = el("button", "", "＋ 加一行")
       add.type = "button"
       add.addEventListener("click", function () {
-        rows.push({ word: "", standIn: "", inWords: false, isNew: true, gone: false, addBack: false })
+        rows.push({ word: "", origWord: "", standIn: "", inWords: false, isNew: true, gone: false, addBack: false })
         render()
       })
 
@@ -189,15 +199,20 @@
     var removeWords = []
     rows.forEach(function (r) {
       var w = r.word.trim()
-      if (!w) return
+      if (!w) {
+        // A cleared word box on an existing row deletes that word.
+        if (r.inWords && !r.isNew) removeWords.push(r.origWord)
+        return
+      }
       if (r.gone) {
         // Deleted on the page: out of both lists, nothing kept dormant.
-        if (r.inWords) removeWords.push(w)
+        if (r.inWords) removeWords.push(r.origWord)
         return
       }
       var a = r.standIn.trim()
       if (a) aliases[w] = a
-      if (!r.inWords && (r.isNew || r.addBack)) addWords.push(w)
+      if (r.inWords && w !== r.origWord) removeWords.push(r.origWord)
+      if (r.isNew || r.addBack || (r.inWords && w !== r.origWord)) addWords.push(w)
     })
     return { aliases: aliases, addWords: addWords, removeWords: removeWords }
   }

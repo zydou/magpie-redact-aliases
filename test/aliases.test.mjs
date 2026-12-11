@@ -253,6 +253,10 @@ describe("the service", () => {
     // old label (word out, stand-in kept dormant) is gone.
     expect(js).not.toContain("从词表移除")
     expect(js).toContain("将删除（词与替身）")
+    // The word itself is editable on existing rows (rename = old word out,
+    // new word in, stand-in following).
+    expect(js).not.toContain("wordInp.disabled = !row.isNew")
+    expect(js).toContain("将改名为")
   })
 
   test("the trampoline page loads its redirect as a file, never inline", async () => {
